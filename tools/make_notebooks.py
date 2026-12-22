@@ -26,6 +26,9 @@ def writefile_cells(files):
     for rel in files:
         with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
             content = f.read()
+        if not content.strip():
+            # %%writefile 正文为空会报 UsageError（N0 V2 因此失败），兜底填注释
+            content = '# (empty file)\n'
         cells.append(code_cell(f'%%writefile {rel}\n{content}'))
     return cells
 
