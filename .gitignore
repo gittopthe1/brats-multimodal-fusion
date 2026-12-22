@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+results/**/*.pt
+results/**/*.pth
+cache/
+data/
+*.nii
+*.nii.gz
+*.npz
+.ipynb_checkpoints/
