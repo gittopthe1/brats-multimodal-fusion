@@ -1,0 +1,61 @@
+{
+  "label": "A5 correction+equal-weight+context",
+  "checkpoint": "/kaggle/input/notebooks/gugugafeng/brats-n2-2d-ablations-resume/results2d/a5/best.pt",
+  "checkpoint_epoch": 13,
+  "best_val_dice": 0.8176539056446175,
+  "summary": {
+    "WT_dice": {
+      "mean": 0.90903984795359,
+      "std": 0.048008784224116016
+    },
+    "WT_hd95": {
+      "mean": 5.553899654123765,
+      "std": 5.780922029389438
+    },
+    "TC_dice": {
+      "mean": 0.8327892601930902,
+      "std": 0.18492916102270066
+    },
+    "TC_hd95": {
+      "mean": 5.481219650179625,
+      "std": 4.983152239584644
+    },
+    "ET_dice": {
+      "mean": 0.7248344206809605,
+      "std": 0.262003384293804
+    },
+    "ET_hd95": {
+      "mean": 25.013962189717127,
+      "std": 83.68433828574943
+    },
+    "mean_dice": {
+      "mean": 0.8222211762758801,
+      "std": 0.12875958759695838
+    },
+    "slice_WT_dice": {
+      "mean": 0.7844886479637623,
+      "std": 0.09157425042946903
+    },
+    "slice_TC_dice": {
+      "mean": 0.7877338057518283,
+      "std": 0.14498341955351443
+    },
+    "slice_ET_dice": {
+      "mean": 0.7912252563699185,
+      "std": 0.11729515816441763
+    },
+    "slice_mean_dice": {
+      "mean": 0.7878159033618363,
+      "std": 0.0733721098593773
+    },
+    "slice_all_mean_dice": {
+      "mean": 0.8921472729854462,
+      "std": 0.04554534349601384
+    },
+    "positive_slices": {
+      "mean": 65.83783783783784,
+      "std": 13.741854616391041
+    }
+  },
+  "attention_means": {}
+}

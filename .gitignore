@@ -9,3 +9,5 @@ data/
 *.nii.gz
 *.npz
 .ipynb_checkpoints/
+results2d/
+cache2d/

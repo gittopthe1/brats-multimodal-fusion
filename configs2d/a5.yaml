@@ -1,0 +1,25 @@
+exp_name: a5
+variant: a5
+feature_correction: true
+fusion: mean
+multi_scale_context: true
+base_channels: 32
+bottleneck_ch: 256
+num_classes: 4
+image_size: 224
+batch_size: 16
+eval_batch_size: 32
+neg_ratio: 0.5
+epochs: 60
+lr: 0.0003
+min_lr: 0.000001
+weight_decay: 0.00001
+warmup_epochs: 3
+val_every: 2
+patience: 12
+seed: 42
+num_workers: 2  # preload 后 fork 共享内存，2 个 worker 足够
+class_weights: [0.2, 1.0, 0.6, 1.2]
+cache_dir: /kaggle/working/cache2d
+splits_path: /kaggle/working/splits2d.json
+results_dir: /kaggle/working/results2d

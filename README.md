@@ -1,66 +1,115 @@
-# 基于多模态协同融合的脑肿瘤图像分割算法设计与实现
+# 基于自适应融合的多序列MRI图像分割方法设计与实现
 
-毕业设计项目。基于 BraTS2020 四模态 MRI（FLAIR / T1 / T1ce / T2），
-设计四分支 3D U-Net + 多尺度跨模态门控融合（F1–F4）网络，
+毕业设计项目。基于 BraTS 多序列 MRI（FLAIR / T1 / T1ce / T2 + seg 标签，
+四序列已配准至同一空间），切成 2D 轴状切片训练四分支 2D U-Net：每序列每尺度先经特征修正
+（通道重标定 + 空间重标定），再经跨序列注意力自适应融合（F1–F4
+多尺度），瓶颈层加多尺度上下文模块（ASPP 风格空洞卷积）；
 与直接拼接基线及消融设置在同一患者级划分下系统对比。
 
-- 主数据：Kaggle `awsaf49/brats20-dataset-training-validation`（BraTS2020，369 例带标签）
-- 补充数据（可选泛化验证）：Kaggle `dschettler8845/brats-2021-task1`（BraTS2021）
-- 算力：Kaggle GPU（T4 x2）全程训练与评估；本地 RTX 4060 仅作答辩演示与备份
-- 划分：患者级 8:1:1（训练 295 / 验证 37 / 测试 37），种子 42，按 ET 体积三档分层
-- 指标：WT / TC / ET 三区域 Dice + HD95，逐病例统计，A2 vs A4 配对 Wilcoxon 检验
+> 口径变更（2026-12-22）：原方案为四模态 3D（见文末「旧 3D 路径」），
+> 后因「多模态须为 MRI+CT」的数据可得性问题（GLIS-RT 为 NIH 受控访问、
+> 中国研究者被禁止申请），lao 最终决定改用**多序列 MRI 数据集**，
+> 并要求**切成 2D 使用**以降低成本。当前主线为 2D 多序列版（`src2d/`）。
+> 指导教师方向（2026-12-22）：题目拟为《基于自适应融合的多序列MRI
+> 图像分割方法设计与实现》，教师建议「先做特征修正，再通过注意力
+> 实现」，并提到多尺度上下文 / 对抗融合较热门。本设计采纳
+> **特征修正 + 跨序列注意力自适应融合 + 多尺度上下文**；
+> 不采用对抗融合（对抗训练不稳定、调参成本高、毕设风险大，
+> 理由见 `docs/DECISIONS.md`）。
 
-## 实验矩阵
+- 主数据：Kaggle `awsaf49/brats20-dataset-training-validation`
+  （实际挂载扫描到 **368 个完整病例**，ID 为 `BraTS2021_xxxxx` 命名，
+  非页面宣称的 369；预处理先审计完整病例——四序列 + seg 齐全——
+  按实际数量划分，不硬断言总数）
+- 算力：Kaggle GPU（T4）训练与评估；本地 RTX 4060 仅作答辩演示与备份
+- 划分：患者级 8:1:1（368 例时为训练 294 / 验证 37 / 测试 37），
+  种子 42，按 ET 体积三档分层
+- 切片：轴状切片 240×240 **中心裁剪至 224×224**（脑部已配准居中，
+  裁掉边缘基本为空气；裁剪无插值、标签不失真，堆叠时零填充回 240 对齐）；
+  逐序列逐病例非零 z-score；标签 4→3（背景 / NCR / ED / ET）
+- 采样：训练集阳性切片（WT>0）全保留 + 阴性采样至阴性:阳性约 1:2；
+  验证/测试保留全部 155 层切片，保证病例级堆叠评估完整
+- 指标：切片级 Dice（阳性切片）+ 病例级堆叠 3D Dice / HD95（WT / TC / ET），
+  逐病例 CSV + 汇总 JSON，A4 vs A2 配对 Wilcoxon 检验
 
-| 编号 | 设置 | 验证的问题 | 轮次 |
+## 实验矩阵（2D 版，五组统一 60 epoch）
+
+| 编号 | 设置 | 验证的问题 | 参数量 |
 |---|---|---|---|
-| A1 | 单模态（仅 FLAIR）3D U-Net | 多模态输入的增益 | 50 epoch |
-| A2 | 四模态直接拼接（早期融合） | 基线：无显式融合机制 | 80 epoch |
-| A3 | 单尺度门控融合（仅 F4） | 多尺度融合的必要性 | 50 epoch |
-| A4 | 多尺度跨模态门控协同融合（F1–F4） | 本课题完整模型 | 80 epoch |
-| A5 | 多尺度融合但去门控（等权平均） | 门控加权的贡献 | 50 epoch |
+| A1 | 单序列（仅 FLAIR）2D U-Net | 多序列输入的增益 | 5.49M |
+| A2 | 四序列直接拼接（早期融合） | 基线：无显式融合机制 | 5.49M |
+| A3 | 自适应融合（无特征修正、无多尺度上下文） | 特征修正+上下文的增益 | 9.31M |
+| A4 | 特征修正 + 跨序列注意力自适应融合 + 多尺度上下文 | 本课题完整模型 | 10.18M |
+| A5 | 特征修正 + 等权平均融合 + 多尺度上下文 | 注意力自适应加权的贡献 | 10.13M |
 
-A2 参数量 6.84M，A4 参数量 9.65M（base_channels=16，冒烟测试实测）。
+通道 32/64/128/256，瓶颈 256；Dice+CE 损失，AdamW，AMP，batch 16（T4），
+60 epoch，验证病例级 mean Dice 早停（patience 12）。参数量为冒烟测试实测。
+
+预计规模（估算，阳性切片按平均约 60 层/例）：训练约 2.6 万切片/epoch
+（阳性约 1.76 万 + 阴性约 0.88 万），验证/测试各 37×155=5735 切片。
+A4 前向约 34 GFLOP/切片（特征修正/上下文为轻量模块，量级不变），单组 60 epoch 预计约 3–6 GPU 小时，
+以 Kaggle 首 epoch 实测为准；每 epoch 存检查点，可断点续训。
 
 ## 目录结构
 
 ```
-configs/     每组实验一份 YAML 配置（改实验只改配置）
-src/
-  data.py       病例扫描、划分、预处理缓存、Patch 采样与增强
-  models.py     编码分支、门控融合、解码器、A1–A5 装配
-  train.py      训练循环、验证、检查点与断点续训
-  inference.py  滑窗推理（高斯加权拼接、可选翻转 TTA）
-  metrics.py    WT/TC/ET Dice 与 HD95
-  evaluate.py   最终评估与配对显著性检验
-  visualize.py  切片对照图、门控权重图、训练曲线
-notebooks/   Kaggle 执行入口 N0–N3（只做挂载与调用，不写业务逻辑）
+configs2d/   2D 版每组实验一份 YAML 配置
+src2d/
+  data.py       病例审计、患者级划分、切片分片缓存、采样与增强
+  models.py     四分支 2D U-Net、特征修正、跨序列注意力自适应融合、多尺度上下文、A1–A5 装配
+  train.py      训练循环、验证（堆叠评估）、检查点与断点续训
+  evaluate.py   切片级 + 病例级堆叠评估、Wilcoxon 配对检验
+configs/ src/  旧 3D 路径（保留不删，见文末）
+notebooks/   Kaggle 执行入口（只做挂载与调用，不写业务逻辑）
 tests/       合成数据冒烟测试，上 Kaggle 前必须全过
-results/     指标、日志、图件（按实验编号归档，权重不入库）
+results2d/   2D 版指标、日志（按实验编号归档，权重不入库）
 docs/        设计方案与决策记录
 ```
 
-## Kaggle 执行流程
+## Kaggle 执行流程（2D 版）
 
-1. **N0**（`notebooks/N0_preprocess.ipynb`）：挂载 BraTS2020 数据集，
-   全量预处理为 float16 缓存 + 生成 splits.json + 数据统计。
-   输出保存后，后续 Notebook 把 N0 输出作为输入挂载。
-2. **N1**：A2 基线全量训练（80 epoch）。
-3. **N2**：A4 完整模型全量训练（80 epoch）。
-4. **N3**：A1 / A3 / A5 消融依次训练（各 50 epoch）。
-5. 全部完成后评估测试集（仅一次）：
-   `python -m src.evaluate --config configs/a4.yaml --split test`
+1. **N0_2d**（`notebooks/N0_2d_preprocess.ipynb`，CPU）：挂载原始数据集，
+   审计完整病例 → ET 分层划分（`splits2d.json`）→ 切片分片缓存
+   （`cache2d/`）+ `audit2d.json`。输出保存后挂载给 N1/N2。
+2. **N1_2d**（GPU）：A2 + A4 主训练（各 60 epoch）。
+3. **N2_2d**（GPU）：A1 / A3 / A5 消融（各 60 epoch，可能分两次续训）。
+4. 全部完成后评估测试集（仅一次）：
+   `python -m src2d.evaluate --config configs2d/a4.yaml --split test`
    配对检验：
-   `python -m src.evaluate --compare results/a2/test_per_case.csv results/a4/test_per_case.csv`
+   `python -m src2d.evaluate --compare results2d/a2/test_per_case.csv results2d/a4/test_per_case.csv`
 
-每个 Notebook 用 Save & Run All 后台运行；每 epoch 保存检查点，
-中断后以 `--resume` 断点续训。主线总预算约 15–25 GPU 小时。
+挂载硬规则：N1/N2 必须挂载 N0_2d 的输出（代码在 `/kaggle/input` 下
+递归定位 `splits2d.json` 与同目录 `cache2d/`）；续训时再额外挂上一轮
+输出以恢复 `last.pt`。Notebook 由 `tools/make_notebooks_2d.py` 生成
+（自包含 `%%writefile` 嵌入，生成时自检无空单元格）。
+
+## 实验结果（2026-12-24 完成）
+
+五组消融全部训练完成，测试集（37 例）仅评估一次，病例级堆叠 mean Dice：
+
+| 组别 | 设置 | 测试集 mean Dice |
+|---|---|---|
+| A1 | 单序列 FLAIR | 0.6556 |
+| A2 | 四序列直接拼接 | 0.8135 |
+| A3 | 跨序列注意力融合（无修正、无上下文） | **0.8270** |
+| A4 | 完整模型（修正 + 注意力 + 多尺度上下文） | 0.8218 |
+| A5 | 特征修正 + 等权平均 + 多尺度上下文 | 0.8222 |
+
+如实结论：多序列显著优于单序列；自适应融合/特征修正均值高于拼接，
+但 A4 vs A2 的 Wilcoxon 配对检验全部不显著（WT p=0.952、TC p=0.255、
+ET p=0.404、mean Dice p=0.777，n=37），完整模型未超过 A3/A5，
+模块叠加边际收益递减。注意力权重均值接近均匀分布（0.21–0.29）。
+逐病例 CSV、汇总 JSON 与检验结果见 `results/test_eval/`。
+
+Kaggle 运行记录：`brats-n0-2d-preprocess`（预处理）、
+`brats-n1-2d-train`（A2+A4）、`brats-n2-2d-ablations-resume`（A1/A3/A5）、
+`brats-n3-test-eval`（测试集评估）。数据划分 train 294 / val 37 / test 37。
 
 ## 本地冒烟测试
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python tests/smoke_test.py   # 30 项检查全过才上 Kaggle
+.venv/bin/python tests/smoke_test_2d.py   # 44 项检查全过才上 Kaggle
 ```
 
 ## 数据与引用说明
@@ -68,3 +117,11 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 BraTS 数据用于学术研究。论文中引用 BraTS 官方文献
 （Menze et al. 2015；Bakas et al. 2017/2018），
 不以 Kaggle 上传者标注的许可证作为依据。原始数据与模型权重不提交到本仓库。
+数据集实际病例数与命名（368 例、BraTS2021 命名）以 N0 审计输出为准，
+论文数据描述须与审计结果一致。
+
+## 旧 3D 路径（保留，不再推进）
+
+`src/` + `configs/` + `notebooks/N0–N3` 为原四模态 3D 方案
+（四分支 3D U-Net、Patch 128³、A2 6.84M / A4 9.65M），
+2026-12-22 口径变更后停用，代码保留备查，不删除、不再启动训练。
