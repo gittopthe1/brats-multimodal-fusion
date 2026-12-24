@@ -1,6 +1,9 @@
-torch
-numpy
-scipy
-nibabel
-pyyaml
-matplotlib
+# 版本下限锁定（本地验证环境：torch 2.16.0+cpu / numpy 2.5.5 /
+# scipy 1.18.1 / nibabel 5.5.0 / PyYAML 6.0.5 / matplotlib 3.11.2；
+# Kaggle T4 训练环境同为 torch 2.x。下限取兼容的保守值。）
+torch>=2.0
+numpy>=1.24
+scipy>=1.10
+nibabel>=5.0
+pyyaml>=6.0
+matplotlib>=3.7

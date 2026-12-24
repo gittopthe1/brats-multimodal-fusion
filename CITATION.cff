@@ -1,0 +1,49 @@
+cff-version: 1.2.0
+message: "If you use this code or the released weights, please cite it as below. BraTS data itself must be cited via the official BraTS references (Menze et al. 2015; Bakas et al. 2017, 2018)."
+title: "基于自适应融合的多序列MRI图像分割方法设计与实现 (Adaptive-Fusion Multi-Sequence MRI Brain Tumor Segmentation)"
+type: software
+authors:
+  - family-names: "谢"
+    given-names: "承锋"
+    affiliation: "贵州大学计算机科学与技术学院"
+version: "1.0-weights"
+date-released: "2026-12-24"
+repository-code: "https://github.com/gittopthe1/brats-multimodal-fusion"
+abstract: >-
+  Undergraduate graduation project: four-branch 2D U-Net for BraTS
+  multi-sequence (FLAIR/T1/T1ce/T2) brain tumor segmentation with
+  per-sequence feature correction, cross-sequence attention adaptive
+  fusion at four scales, and an ASPP-style multi-scale context module.
+  Five ablation variants (A1-A5) trained and evaluated under one
+  patient-level split (294/37/37); test mean Dice A1 0.6556,
+  A2 0.8135, A3 0.8270, A4 0.8218, A5 0.8222.
+keywords:
+  - brain tumor segmentation
+  - BraTS
+  - multi-sequence MRI
+  - adaptive fusion
+  - attention
+  - U-Net
+references:
+  - type: article
+    title: "The Multimodal Brain Tumor Image Segmentation Benchmark (BRATS)"
+    authors:
+      - family-names: "Menze"
+        given-names: "Bjoern H."
+      - name: "et al."
+    journal: "IEEE Transactions on Medical Imaging"
+    year: 2015
+    volume: 34
+    issue: 10
+    start: 1993
+    end: 2024
+  - type: article
+    title: "Advancing The Cancer Genome Atlas Glioma MRI Collections with Expert Segmentation Labels and Radiomic Features"
+    authors:
+      - family-names: "Bakas"
+        given-names: "Spyridon"
+      - name: "et al."
+    journal: "Scientific Data"
+    year: 2017
+    volume: 4
+    start: 170117
