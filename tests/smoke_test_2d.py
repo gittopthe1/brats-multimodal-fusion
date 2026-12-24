@@ -159,9 +159,9 @@ def main():
     # A3 仅自适应融合；A4 完整；A5 特征修正+等权+上下文（无注意力）
     expected_modules = {
         'a1': (0, 0, 0), 'a2': (0, 0, 0), 'a3': (0, 4, 0),
-        'a4': (16, 4, 1), 'a5': (16, 0, 1),
+        'a4': (16, 4, 1), 'a5': (16, 0, 1), 'a6': (16, 4, 0),
     }
-    for variant in ('a1', 'a2', 'a3', 'a4', 'a5'):
+    for variant in ('a1', 'a2', 'a3', 'a4', 'a5', 'a6'):
         model = BraTSModel2d(variant=variant, base_channels=8,
                              bottleneck_ch=64)
         logits, attn = model(xb, return_attention=True)
@@ -176,7 +176,7 @@ def main():
                n_modules(model, MultiScaleContext2d))
         check(f'{variant} modules correction/attention/context',
               got == expected_modules[variant])
-        if variant in ('a3', 'a4'):
+        if variant in ('a3', 'a4', 'a6'):
             check(f'{variant} attention F1-F4',
                   sorted(attn) == ['F1', 'F2', 'F3', 'F4'])
             for name, w in attn.items():
@@ -189,13 +189,29 @@ def main():
 
     # 7. 正式通道参数量
     params = {}
-    for variant in ('a1', 'a2', 'a3', 'a4', 'a5'):
+    for variant in ('a1', 'a2', 'a3', 'a4', 'a5', 'a6'):
         params[variant] = count_parameters(BraTSModel2d(variant=variant))
+    # 外部对比 B1–B3：前向/反向 + 参数量（小通道与正式通道）
+    from src2d.models import build_model
+    for variant in ('b1', 'b2', 'b3'):
+        model = build_model({'variant': variant, 'base_channels': 8,
+                             'bottleneck_ch': 64})
+        logits, attn = model(xb, return_attention=True)
+        loss = criterion(logits, yb)
+        loss.backward()
+        grad_ok = all(p.grad is not None and torch.isfinite(p.grad).all()
+                      for p in model.parameters() if p.requires_grad)
+        check(f'{variant} forward/backward',
+              tuple(logits.shape) == (2, 4, 64, 64) and grad_ok)
+        check(f'{variant} no attention weights', attn == {})
+        params[variant] = count_parameters(build_model({'variant': variant}))
     print('params:', {k: f'{v/1e6:.2f}M' for k, v in params.items()})
     check('a4 params < 40M', params['a4'] < 40e6)
-    check('a1 < a2 < a3 < a5 < a4 params',
-          params['a1'] < params['a2'] < params['a3']
+    check('a1 < a2 < a3 < a6 < a5 < a4 params',
+          params['a1'] < params['a2'] < params['a3'] < params['a6']
           < params['a5'] < params['a4'])
+    check('b3 < b1 < b2 params',
+          params['b3'] < params['b1'] < params['b2'])
 
     # 8. 堆叠评估：val 病例全切片堆回 240x240x20
     model = BraTSModel2d(variant='a4', base_channels=8, bottleneck_ch=64)

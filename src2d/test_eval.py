@@ -31,6 +31,10 @@ VARIANT_LABELS = {
     'a3': 'A3 attention fusion',
     'a4': 'A4 full (correction+attention+context)',
     'a5': 'A5 correction+equal-weight+context',
+    'a6': 'A6 correction+attention (main)',
+    'b1': 'B1 Attention U-Net',
+    'b2': 'B2 UNet++',
+    'b3': 'B3 DeepLabv3+',
 }
 # 标签 0背景 1NCR 2ED 3ET 的显示色（黑/红/绿/黄，BraTS 常用配色）
 LABEL_COLORS = np.array([[0, 0, 0], [1, 0, 0], [0, 0.8, 0], [1, 1, 0]],
@@ -61,7 +65,7 @@ def locate_variant_files(input_root, variants=VARIANTS, filename='best.pt'):
     assert not missing, (
         f'未找到 {missing} 的 {filename}（input_root={input_root}）。'
         f'已找到的全部 {filename}: {all_hits}。'
-        '请确认挂载：N1 输出（a2/a4）、N2 resume 输出（a1/a3/a5）')
+        '请确认对应训练 notebook 输出已挂载（results2d/<variant>/best.pt）')
     for v in variants:
         print(f'{v} {filename}: {found[v]}', flush=True)
     return found
@@ -99,7 +103,7 @@ def _label_rgb(label_slice):
 
 
 def save_case_figure(path, case_id, z, images, true_slice, pred_a2, pred_a4,
-                     wt_dice):
+                     wt_dice, label_a='A2 concat', label_b='A4 full'):
     """切片对照图：四序列 + 真实标签 + A2 预测 + A4 预测（1x7）。
 
     images: [4,H,W] 已归一化切片；true/pred: [H,W] 标签（0-3）。
@@ -115,19 +119,19 @@ def save_case_figure(path, case_id, z, images, true_slice, pred_a2, pred_a4,
     axes[4].imshow(_label_rgb(true_slice), interpolation='nearest')
     axes[4].set_title('Ground truth')
     axes[5].imshow(_label_rgb(pred_a2), interpolation='nearest')
-    axes[5].set_title('A2 concat')
+    axes[5].set_title(label_a)
     axes[6].imshow(_label_rgb(pred_a4), interpolation='nearest')
-    axes[6].set_title('A4 full')
+    axes[6].set_title(label_b)
     for ax in axes:
         ax.axis('off')
-    fig.suptitle(f'{case_id}  z={z}  A4 WT Dice={wt_dice:.3f}  '
+    fig.suptitle(f'{case_id}  z={z}  {label_b} WT Dice={wt_dice:.3f}  '
                  '(red=NCR, green=ED, yellow=ET)')
     fig.tight_layout()
     fig.savefig(path, dpi=120, bbox_inches='tight')
     plt.close(fig)
 
 
-def save_training_curves(path, log_paths):
+def save_training_curves(path, log_paths, variants=VARIANTS):
     """五组训练曲线：train loss + val mean Dice（日志缺组则跳过该组并打印）。"""
     import matplotlib
     matplotlib.use('Agg')
@@ -135,7 +139,7 @@ def save_training_curves(path, log_paths):
 
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
     plotted = []
-    for v in VARIANTS:
+    for v in variants:
         if v not in log_paths:
             print(f'[warn] {v} train_log.csv 未找到，曲线图跳过该组',
                   flush=True)
@@ -168,19 +172,27 @@ def save_training_curves(path, log_paths):
 
 def run_test_eval(input_root='/kaggle/input',
                   output_dir='/kaggle/working/test_eval',
-                  cfg_dir='configs2d', split='test'):
-    """五组 best.pt 在 test split 上一次性评估，返回汇总 dict。"""
+                  cfg_dir='configs2d', split='test', variants=VARIANTS,
+                  wilcoxon_pair=('a2', 'a4'), figure_pair=('a2', 'a4')):
+    """指定变体 best.pt 在 test split 上评估，返回汇总 dict。
+
+    默认行为与原五组一次性评估完全一致（A1–A5、A4 vs A2 Wilcoxon、
+    A2/A4 对照图）。新一轮（A6/B1–B3）传 variants 与
+    wilcoxon_pair=('a2','a6')、figure_pair=('a2','a6') 即可；
+    wilcoxon_pair/figure_pair 为 None 或不在 variants 内则跳过对应产出。
+    """
     os.makedirs(os.path.join(output_dir, 'figures'), exist_ok=True)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     print('device:', device, flush=True)
     splits_path, cache_dir = locate_cache(input_root)
-    ckpt_paths = locate_variant_files(input_root)
+    ckpt_paths = locate_variant_files(input_root, variants=variants)
     try:
-        log_paths = locate_variant_files(input_root, filename='train_log.csv')
+        log_paths = locate_variant_files(input_root, variants=variants,
+                                         filename='train_log.csv')
     except AssertionError as e:
         print('[warn] 训练日志不齐，曲线图按可得组绘制:', e, flush=True)
         log_paths = {}
-        for v in VARIANTS:
+        for v in variants:
             hits = sorted(glob.glob(os.path.join(
                 input_root, '**', 'results2d', v, 'train_log.csv'),
                 recursive=True))
@@ -196,7 +208,7 @@ def run_test_eval(input_root='/kaggle/input',
     dataset = SliceDataset(cache_dir, manifest, augment=False, preload=True)
 
     summaries, per_case_all, models = {}, {}, {}
-    for v in VARIANTS:
+    for v in variants:
         model, cfg, ckpt = load_variant_model(v, ckpt_paths[v], cfg_dir,
                                               device)
         models[v] = model
@@ -235,7 +247,7 @@ def run_test_eval(input_root='/kaggle/input',
     header = (f"{'variant':<38}{'mean':>8}{'WT':>8}{'TC':>8}{'ET':>8}"
               f"{'WT_HD95':>9}{'TC_HD95':>9}{'ET_HD95':>9}")
     print(header)
-    for v in VARIANTS:
+    for v in variants:
         s = summaries[v]['summary']
         print(f"{VARIANT_LABELS[v]:<38}"
               f"{s['mean_dice']['mean']:>8.4f}{s['WT_dice']['mean']:>8.4f}"
@@ -247,50 +259,56 @@ def run_test_eval(input_root='/kaggle/input',
         json.dump({'split': split, 'n_cases': len(case_ids),
                    'variants': summaries}, f, indent=2, ensure_ascii=False)
 
-    # A4 vs A2 逐病例 Wilcoxon 配对检验（WT/TC/ET/mean）
-    wilcoxon = compare(
-        os.path.join(output_dir, f'a2_{split}_per_case.csv'),
-        os.path.join(output_dir, f'a4_{split}_per_case.csv'))
-    with open(os.path.join(output_dir, 'wilcoxon_a4_vs_a2.json'),
-              'w', encoding='utf-8') as f:
-        json.dump({'a': 'a2', 'b': 'a4', 'split': split,
-                   'results': wilcoxon}, f, indent=2, ensure_ascii=False)
+    # 逐病例 Wilcoxon 配对检验（默认 A4 vs A2，WT/TC/ET/mean）
+    if wilcoxon_pair and all(v in variants for v in wilcoxon_pair):
+        wa, wb = wilcoxon_pair
+        wilcoxon = compare(
+            os.path.join(output_dir, f'{wa}_{split}_per_case.csv'),
+            os.path.join(output_dir, f'{wb}_{split}_per_case.csv'))
+        with open(os.path.join(output_dir,
+                               f'wilcoxon_{wb}_vs_{wa}.json'),
+                  'w', encoding='utf-8') as f:
+            json.dump({'a': wa, 'b': wb, 'split': split,
+                       'results': wilcoxon}, f, indent=2, ensure_ascii=False)
+        print(f'wilcoxon {wb} vs {wa}:', wilcoxon, flush=True)
 
-    # 可视化：按 A4 WT Dice 高/中/低各选 1 例
-    ranked = sorted(per_case_all['a4'], key=lambda m: m['WT_dice'])
-    picks = [('low', ranked[0]), ('mid', ranked[len(ranked) // 2]),
-             ('high', ranked[-1])]
-    by_case = defaultdict(list)
-    for i, e in enumerate(manifest):
-        by_case[e['case_id']].append(i)
-    margin = (240 - 224) // 2
-    for tag, m in picks:
-        case_id = m['case_id']
-        indices = by_case[case_id]
-        entries = [manifest[i] for i in indices]
-        pred_a2, true_vol, _ = predict_case(
-            models['a2'], cache_dir, entries, device,
-            dataset=dataset, indices=indices)
-        pred_a4, _, _ = predict_case(
-            models['a4'], cache_dir, entries, device,
-            dataset=dataset, indices=indices)
-        # 肿瘤面积最大的轴状层（真值 WT 像素数最大）
-        z = int(np.argmax([(true_vol[:, :, zz] > 0).sum()
-                           for zz in range(true_vol.shape[2])]))
-        # 该层四序列图像：manifest 条目 z 与体积层一一对应
-        pos = next(i for i, e in enumerate(entries) if e['z'] == z)
-        images = dataset._images[indices[pos]].astype(np.float32)
-        crop = slice(margin, margin + 224)
-        fig_path = os.path.join(
-            output_dir, 'figures', f'case_{tag}_{case_id}.png')
-        save_case_figure(
-            fig_path, case_id, z, images,
-            true_vol[crop, crop, z].T, pred_a2[crop, crop, z].T,
-            pred_a4[crop, crop, z].T, m['WT_dice'])
-        print('figure:', fig_path, flush=True)
+    # 可视化：按 figure_pair 第二组 WT Dice 高/中/低各选 1 例
+    if figure_pair and all(v in variants for v in figure_pair):
+        fa, fb = figure_pair
+        ranked = sorted(per_case_all[fb], key=lambda m: m['WT_dice'])
+        picks = [('low', ranked[0]), ('mid', ranked[len(ranked) // 2]),
+                 ('high', ranked[-1])]
+        by_case = defaultdict(list)
+        for i, e in enumerate(manifest):
+            by_case[e['case_id']].append(i)
+        margin = (240 - 224) // 2
+        for tag, m in picks:
+            case_id = m['case_id']
+            indices = by_case[case_id]
+            entries = [manifest[i] for i in indices]
+            pred_a, true_vol, _ = predict_case(
+                models[fa], cache_dir, entries, device,
+                dataset=dataset, indices=indices)
+            pred_b, _, _ = predict_case(
+                models[fb], cache_dir, entries, device,
+                dataset=dataset, indices=indices)
+            z = int(np.argmax([(true_vol[:, :, zz] > 0).sum()
+                               for zz in range(true_vol.shape[2])]))
+            pos = next(i for i, e in enumerate(entries) if e['z'] == z)
+            images = dataset._images[indices[pos]].astype(np.float32)
+            crop = slice(margin, margin + 224)
+            fig_path = os.path.join(
+                output_dir, 'figures', f'case_{tag}_{case_id}.png')
+            save_case_figure(
+                fig_path, case_id, z, images,
+                true_vol[crop, crop, z].T, pred_a[crop, crop, z].T,
+                pred_b[crop, crop, z].T, m['WT_dice'],
+                label_a=VARIANT_LABELS[fa], label_b=VARIANT_LABELS[fb])
+            print('figure:', fig_path, flush=True)
 
     curves_path = os.path.join(output_dir, 'figures', 'training_curves.png')
-    plotted = save_training_curves(curves_path, log_paths)
+    plotted = save_training_curves(curves_path, log_paths,
+                                   variants=variants)
     print('training curves:', curves_path, 'variants:', plotted, flush=True)
     print('TEST EVAL DONE', flush=True)
     return summaries

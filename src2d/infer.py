@@ -36,7 +36,7 @@ import torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src2d.data import IMAGE_SIZE, ORIG_SIZE, SEQUENCES  # noqa: E402
-from src2d.models import BraTSModel2d  # noqa: E402
+from src2d.models import build_model  # noqa: E402
 
 REGIONS = {'WT': (1, 2, 3), 'TC': (1, 3), 'ET': (3,)}
 LABEL_NAMES = {0: 'background', 1: 'NCR', 2: 'ED', 3: 'ET'}
@@ -93,7 +93,7 @@ def preprocess(vols, image_size=IMAGE_SIZE):
 
 
 def load_model(variant, weights, device):
-    model = BraTSModel2d(variant=variant)
+    model = build_model({'variant': variant})
     if weights:
         ckpt = torch.load(weights, map_location='cpu', weights_only=False)
         state = ckpt['model'] if isinstance(ckpt, dict) and 'model' in ckpt \
@@ -248,7 +248,7 @@ def run_inference(variant, weights, vols, seg, ref, out_dir, case_name,
 def main():
     p = argparse.ArgumentParser(description='BraTS 多序列 2D 分割单病例推理')
     p.add_argument('--variant', default='a4',
-                   choices=['a1', 'a2', 'a3', 'a4', 'a5'])
+                   choices=['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'b1', 'b2', 'b3'])
     p.add_argument('--weights', help='best.pt 路径（Release 下载）；'
                                      '合成自测可省略（随机初始化）')
     p.add_argument('--case-dir', help='病例目录（BraTS 命名自动识别）')

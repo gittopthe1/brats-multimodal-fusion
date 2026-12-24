@@ -22,6 +22,12 @@ A3 自适应融合（无特征修正、无多尺度上下文）
 A4 完整模型（特征修正 + 自适应融合 + 多尺度上下文）
 A5 特征修正 + 等权平均融合 + 多尺度上下文（与 A4 只差融合方式，
    验证注意力自适应加权的贡献）
+A6 主模型（特征修正 + 自适应融合，无多尺度上下文、无等权平均）：
+   2026-12-24 指导教师意见——等权平均与多尺度上下文叠加后效果
+   无提升且复杂度增加，予以移除；主线定为先特征修正、再跨序列
+   注意力融合。A4/A5 保留为已验证的历史消融，不再作主模型。
+外部对比 B1 Attention U-Net / B2 UNet++ / B3 DeepLabv3+ 见
+compare_models.py，build_model 按 variant 名统一分发。
 输入 [B,4,H,W]，通道顺序 flair/t1/t1ce/t2，A1 只取第 0 通道。
 """
 import torch
@@ -208,6 +214,7 @@ VARIANT_SPECS = {
     'a3': (False, 'attention', False),
     'a4': (True, 'attention', True),
     'a5': (True, 'mean', True),
+    'a6': (True, 'attention', False),
 }
 
 
@@ -273,6 +280,9 @@ class BraTSModel2d(nn.Module):
 
 
 def build_model(cfg):
+    if cfg['variant'] in ('b1', 'b2', 'b3'):
+        from .compare_models import build_compare_model
+        return build_compare_model(cfg)
     return BraTSModel2d(
         variant=cfg['variant'],
         base_channels=cfg.get('base_channels', 32),

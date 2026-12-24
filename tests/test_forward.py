@@ -1,4 +1,4 @@
-"""CPU 前向冒烟测试：五组变体小尺寸前向 + 推理流水线合成自测。
+"""CPU 前向冒烟测试：九组变体（A1–A6/B1–B3）小尺寸前向 + 推理流水线合成自测。
 
 不依赖真实数据与权重，CI 直接跑：
   python tests/test_forward.py
@@ -12,16 +12,18 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src2d.models import BraTSModel2d, count_parameters  # noqa: E402
+from src2d.models import build_model, count_parameters  # noqa: E402
 
 EXPECTED_PARAMS_M = {'a1': 5.49, 'a2': 5.49, 'a3': 9.31,
-                     'a4': 10.18, 'a5': 10.13}
+                     'a4': 10.18, 'a5': 10.13, 'a6': 9.49,
+                     'b1': 5.58, 'b2': 7.61, 'b3': 2.92}
 
 
 def test_forward_all_variants():
     x = torch.randn(2, 4, 64, 64)
-    for variant in ('a1', 'a2', 'a3', 'a4', 'a5'):
-        model = BraTSModel2d(variant=variant).eval()
+    for variant in ('a1', 'a2', 'a3', 'a4', 'a5', 'a6',
+                    'b1', 'b2', 'b3'):
+        model = build_model({'variant': variant}).eval()
         with torch.no_grad():
             logits, attn = model(x, return_attention=True)
         assert logits.shape == (2, 4, 64, 64), (variant, logits.shape)
@@ -29,7 +31,7 @@ def test_forward_all_variants():
         params_m = count_parameters(model) / 1e6
         assert abs(params_m - EXPECTED_PARAMS_M[variant]) < 0.05, \
             (variant, params_m)
-        if variant in ('a3', 'a4'):
+        if variant in ('a3', 'a4', 'a6'):
             assert sorted(attn) == ['F1', 'F2', 'F3', 'F4'], variant
             for scale, w in attn.items():
                 # [B,4序列,C]，序列维权重和为 1

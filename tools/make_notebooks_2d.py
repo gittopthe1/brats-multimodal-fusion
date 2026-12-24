@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成自包含 Kaggle Notebook（2D 多序列版）N0/N1/N2/N3。
+"""生成自包含 Kaggle Notebook（2D 多序列版）N0/N1/N2/N3/N4/N5/N6。
 
 把 src/__init__.py、src/metrics.py（堆叠评估复用）、src2d/ 与 configs2d/
 以 %%writefile 嵌入，保证 Notebook 内代码与仓库一致（私有仓库无法在
@@ -15,6 +15,14 @@ Kaggle 直接 clone）。改完代码后重跑本脚本再上传。
   N1 输出（results2d/a2、a4 的 best.pt）、N2 resume 输出
   （results2d/a1、a3、a5 的 best.pt）；五组 best.pt 在 test split
   37 例上一次性评估，缺任一组直接报错。预计 GPU 约 10–20 分钟。
+- N4_train_a6_b1 / N5_train_b2_b3（GPU T4）：指导教师意见修改轮——
+  A6 主模型（特征修正+跨序列注意力，删等权/多尺度上下文）与
+  B1 Attention U-Net、B2 UNet++、B3 DeepLabv3+ 外部对比，
+  同划分同配置。挂载 N0 输出。**Kaggle 本周 GPU 配额仅剩约 2 小时，
+  不要立即启动；待配额刷新后按 N4 -> N5 -> N6 顺序运行。**
+- N6_full_eval（GPU T4）：挂载 N0 + N1 + N2 resume + N4 + N5 输出，
+  九组（A1–A6/B1–B3）全指标总表（精度全套 + 复杂度）+
+  a2/a3/a6 融合效果分析，落盘 full_eval/。
 """
 import json
 import os
@@ -22,8 +30,11 @@ import os
 ROOT = os.path.join(os.path.dirname(__file__), '..')
 SRC_FILES = ['src/__init__.py', 'src/metrics.py',
              'src2d/__init__.py', 'src2d/data.py', 'src2d/models.py',
-             'src2d/evaluate.py', 'src2d/train.py', 'src2d/test_eval.py']
-CFG_FILES = [f'configs2d/a{i}.yaml' for i in range(1, 6)]
+             'src2d/compare_models.py', 'src2d/metrics_full.py',
+             'src2d/evaluate.py', 'src2d/train.py', 'src2d/test_eval.py',
+             'src2d/full_eval.py']
+CFG_FILES = ([f'configs2d/a{i}.yaml' for i in range(1, 7)]
+             + [f'configs2d/b{i}.yaml' for i in range(1, 4)])
 
 
 def code_cell(source):
@@ -240,6 +251,41 @@ def make_n3():
     return notebook(cells)
 
 
+N6_BODY = """# 九组全指标总表 + a2/a3/a6 融合效果分析（test 37 例）
+# 缺任一组 best.pt 直接报错并打印已找到路径，不跳过、不挑数据。
+from src2d.full_eval import run_full_eval
+rows = run_full_eval(input_root='/kaggle/input',
+                     output_dir='/kaggle/working/full_eval',
+                     cfg_dir='configs2d', split='test')
+"""
+
+LIST_FULL_EVAL = """import os
+for root, _, files in os.walk('/kaggle/working/full_eval'):
+    for f in sorted(files):
+        p = os.path.join(root, f)
+        print(p, round(os.path.getsize(p) / 1e6, 2), 'MB')
+"""
+
+
+def make_n6():
+    cells = [md_cell(
+        '# N6 全指标总表 + 融合效果分析（九组 A1–A6/B1–B3）\n'
+        '挂载五个输入：**N0 输出**（cache2d + splits2d.json）、'
+        '**N1 输出**（a2/a4）、**N2 resume 输出**（a1/a3/a5）、'
+        '**N4 输出**（a6/b1）、**N5 输出**（b2/b3）。'
+        'Accelerator 选 GPU T4，Internet 打开，Save & Run All。\n'
+        '产出 full_eval/：full_metrics_summary.csv 总表（WT/TC/ET+mean '
+        '的 Acc/Precision/Recall/Specificity/F1/MAE/Dice/IoU/HD95/ASD/'
+        'NSD(2mm) + 参数量/FLOPs/延迟/FPS/吞吐/峰值显存）、'
+        '逐病例 CSV、fusion_metrics.csv（a2/a3/a6 融合 EN/SD/SF/AG/MI/SSIM）。'
+        '复杂度在同一 T4 同一 batch 测。预计 GPU 约 30–60 分钟。'),
+        code_cell(SETUP)]
+    cells += writefile_cells(SRC_FILES + CFG_FILES)
+    cells.append(code_cell(N6_BODY))
+    cells.append(code_cell(LIST_FULL_EVAL))
+    return notebook(cells)
+
+
 def validate(nb, name):
     """生成后自检：JSON 可序列化、无空 %%writefile 单元格。"""
     json.dumps(nb)
@@ -274,6 +320,18 @@ if __name__ == '__main__':
             '断点续训，未挂上时代码直接报错停止，不从头训练。',
             completed=['a1', 'a3'], resume_required=['a5']),
         'N3_test_eval.ipynb': make_n3(),
+        'N4_train_a6_b1.ipynb': make_train_nb(
+            'N4 主模型 A6 + 对比 B1', ['a6', 'b1'],
+            'A6 主模型（特征修正+跨序列注意力融合，指导教师意见删去'
+            '等权平均与多尺度上下文）、B1 Attention U-Net 外部对比，'
+            '各 60 epoch，同划分同配置。预计合计约 4–8 GPU 小时。'
+            '**本周配额仅剩约 2 小时，待配额刷新后再运行。**'),
+        'N5_train_b2_b3.ipynb': make_train_nb(
+            'N5 对比 B2 + B3', ['b2', 'b3'],
+            'B2 UNet++、B3 DeepLabv3+ 外部对比，各 60 epoch，'
+            '同划分同配置。预计合计约 4–8 GPU 小时。'
+            '**待配额刷新、N4 跑完后运行，随后跑 N6 全指标。**'),
+        'N6_full_eval.ipynb': make_n6(),
     }
     for name, nb in nbs.items():
         if only == 'n1n2' and name.startswith('N0'):
@@ -281,6 +339,9 @@ if __name__ == '__main__':
             continue
         if only == 'n3' and not name.startswith('N3'):
             print(name, 'skipped (只生成 N3，已跑完的 N0/N1/N2 不动)')
+            continue
+        if only == 'n4n5n6' and not name.startswith(('N4', 'N5', 'N6')):
+            print(name, 'skipped (只生成 N4/N5/N6，已跑完的旧本不动)')
             continue
         validate(nb, name)
         with open(os.path.join(out, name), 'w', encoding='utf-8') as f:
