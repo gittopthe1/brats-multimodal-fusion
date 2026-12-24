@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  cpu-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy>=1.24" "scipy>=1.10" "nibabel>=5.0" \
+                      "pyyaml>=6.0" "matplotlib>=3.7"
+      - name: Forward + inference smoke test (synthetic data, no weights)
+        run: python tests/test_forward.py
+      - name: Attention plot smoke test (committed summary JSON)
+        run: python tools/plot_attention.py --out /tmp/attention_weights.png
