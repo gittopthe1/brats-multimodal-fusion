@@ -17,7 +17,7 @@ BraTS 脑肿瘤四序列 MRI（FLAIR / T1 / T1ce / T2，已配准至同一空间
 > 原始总表在 `results/full_eval/`。
 
 **权重下载**：[Release v1.0-weights](https://github.com/gittopthe1/brats-multimodal-fusion/releases/tag/v1.0-weights)
-（`a1-best.pt` … `a5-best.pt`）｜**模型卡**：[docs/MODEL_CARD.md](docs/MODEL_CARD.md)
+（`a1-best.pt` … `a6-best.pt`、`b1-best.pt` … `b3-best.pt`）｜**模型卡**：[docs/MODEL_CARD.md](docs/MODEL_CARD.md)
 
 ## 结果速览（测试集 37 例，病例级堆叠）
 

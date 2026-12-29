@@ -3,7 +3,7 @@
 《基于自适应融合的多序列 MRI 图像分割方法设计与实现》毕业设计模型。
 五组权重发布于
 [Release v1.0-weights](https://github.com/gittopthe1/brats-multimodal-fusion/releases/tag/v1.0-weights)
-（`a1-best.pt` … `a5-best.pt`，验证集病例级 mean Dice 选优的检查点）。
+（`a1-best.pt` … `a6-best.pt`、`b1-best.pt` … `b3-best.pt`，验证集病例级 mean Dice 选优的检查点）。
 
 ## 共同设置
 
