@@ -26,6 +26,11 @@ A6 主模型（特征修正 + 自适应融合，无多尺度上下文、无等�
    2026-12-24 指导教师意见——等权平均与多尺度上下文叠加后效果
    无提升且复杂度增加，予以移除；主线定为先特征修正、再跨序列
    注意力融合。A4/A5 保留为已验证的历史消融，不再作主模型。
+A7 优化版主模型（2026-12-29，2D 限定优化）：特征修正 + 通道级
+跨序列注意力 + 空间级跨序列门控（逐像素序列权重），配合
+Focal-Tversky 损失与强数据增强（见 configs2d/a7.yaml、train.py、
+data.py）。动机：A3/A6 通道注意力权重近均匀、缺乏空间选择性，
+ET 小目标 Dice 偏低；空间门控让不同位置选不同序列。
 外部对比 B1 Attention U-Net / B2 UNet++ / B3 DeepLabv3+ 见
 compare_models.py，build_model 按 variant 名统一分发。
 输入 [B,4,H,W]，通道顺序 flair/t1/t1ce/t2，A1 只取第 0 通道。
@@ -138,6 +143,36 @@ class CrossSequenceAttentionFusion2d(nn.Module):
         return fused, weights
 
 
+
+class CrossSequenceSpatialGateFusion2d(nn.Module):
+    """通道级注意力 + 空间级跨序列门控融合（A7）。
+
+    通道支路同 CrossSequenceAttentionFusion2d；空间支路用共享 1x1
+    卷积把每序列特征映射为逐像素 logits，序列维 softmax 得
+    [B,M,1,H,W] 权重，逐像素加权求和。两支路以可学习标量
+    alpha=sigmoid(gate) 凸组合，初始化 0.5。
+    输出 融合特征、通道注意力权重 [B,M,C]（与旧接口一致）。
+    """
+
+    def __init__(self, channels, num_sequences=4, reduction=4):
+        super().__init__()
+        self.channel_fusion = CrossSequenceAttentionFusion2d(
+            channels, num_sequences, reduction)
+        self.spatial_conv = nn.Conv2d(channels, 1, 1)
+        self.gate = nn.Parameter(torch.zeros(1))
+        self.num_sequences = num_sequences
+        self.channels = channels
+
+    def forward(self, feats):
+        fused_ch, weights = self.channel_fusion(feats)
+        logits = torch.cat([self.spatial_conv(f) for f in feats], dim=1)
+        spatial_w = F.softmax(logits, dim=1)  # [B,M,H,W]
+        stacked = torch.stack(feats, dim=1)  # [B,M,C,H,W]
+        fused_sp = (stacked * spatial_w[:, :, None]).sum(dim=1)
+        alpha = torch.sigmoid(self.gate)
+        return alpha * fused_ch + (1 - alpha) * fused_sp, weights
+
+
 class MultiScaleContext2d(nn.Module):
     """多尺度上下文模块（ASPP 风格，瓶颈层）：扩大感受野聚合上下文。
 
@@ -215,6 +250,7 @@ VARIANT_SPECS = {
     'a4': (True, 'attention', True),
     'a5': (True, 'mean', True),
     'a6': (True, 'attention', False),
+    'a7': (True, 'attention_spatial', False),
 }
 
 
@@ -231,7 +267,8 @@ class BraTSModel2d(nn.Module):
         self.fusion = spec_fusion if fusion is None else fusion
         self.multi_scale_context = (spec_ctx if multi_scale_context is None
                                     else multi_scale_context)
-        assert self.fusion in ('none', 'attention', 'mean'), self.fusion
+        assert self.fusion in ('none', 'attention', 'mean',
+                               'attention_spatial'), self.fusion
         channels = [base_channels * (2 ** i) for i in range(4)]  # 32/64/128/256
         self.channels = channels
         if self.fusion == 'none':
@@ -248,6 +285,10 @@ class BraTSModel2d(nn.Module):
             if self.fusion == 'attention':
                 self.fusions = nn.ModuleList(
                     [CrossSequenceAttentionFusion2d(ch) for ch in channels])
+            elif self.fusion == 'attention_spatial':
+                self.fusions = nn.ModuleList(
+                    [CrossSequenceSpatialGateFusion2d(ch)
+                     for ch in channels])
             else:  # mean 等权平均，无参数
                 self.fusions = None
         self.decoder = Decoder2d(

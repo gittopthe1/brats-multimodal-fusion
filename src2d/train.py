@@ -45,6 +45,37 @@ class DiceCELoss2d(nn.Module):
         return 0.5 * ce + 0.5 * dice
 
 
+
+class FocalTverskyCELoss2d(nn.Module):
+    """加权 CE + Focal-Tversky（A7，针对 ET 小目标召回）。
+
+    Tversky 指数 TP/(TP+alpha*FP+beta*FN)，beta>alpha 更罚漏检；
+    Focal 形式 (1-TI)^gamma 聚焦难类。前景三类平均，背景只进 CE。
+    """
+
+    def __init__(self, class_weights=None, alpha=0.3, beta=0.7,
+                 gamma=0.75):
+        super().__init__()
+        self.register_buffer(
+            'class_weights',
+            torch.tensor(class_weights, dtype=torch.float32)
+            if class_weights else None)
+        self.alpha, self.beta, self.gamma = alpha, beta, gamma
+
+    def forward(self, logits, target):
+        ce = F.cross_entropy(logits, target, weight=self.class_weights)
+        probs = F.softmax(logits, dim=1)
+        one_hot = F.one_hot(target, num_classes=logits.shape[1]) \
+            .permute(0, 3, 1, 2).float()
+        dims = (0, 2, 3)
+        tp = (probs * one_hot).sum(dims)
+        fp = (probs * (1 - one_hot)).sum(dims)
+        fn = ((1 - probs) * one_hot).sum(dims)
+        ti = (tp + 1e-5) / (tp + self.alpha * fp + self.beta * fn + 1e-5)
+        focal_tversky = ((1 - ti[1:]) ** self.gamma).mean()
+        return 0.5 * ce + 0.5 * focal_tversky
+
+
 def set_seed(seed):
     random.seed(seed)
     np.random.seed(seed)
@@ -70,7 +101,8 @@ def train(cfg, resume=False):
     # preload 全量进内存：shuffle 随机访问压缩分片会卡死数据加载（见 data.py）。
     # num_workers=2，fork 共享预加载内存页，不重复占用 RAM。
     dataset = SliceDataset(cfg['cache_dir'], train_entries, augment=True,
-                           seed=cfg.get('seed', 42), preload=True)
+                           seed=cfg.get('seed', 42), preload=True,
+                           augment_level=cfg.get('augment_level', 'base'))
     val_dataset = SliceDataset(cfg['cache_dir'], val_entries, augment=False,
                                preload=True)
     loader = DataLoader(dataset, batch_size=cfg.get('batch_size', 16),
@@ -97,7 +129,14 @@ def train(cfg, resume=False):
             (cfg.get('lr', 3e-4) - cfg.get('min_lr', 1e-6)) * \
             (1 + np.cos(np.pi * t))
 
-    criterion = DiceCELoss2d(cfg.get('class_weights')).to(device)
+    if cfg.get('loss') == 'focal_tversky_ce':
+        criterion = FocalTverskyCELoss2d(
+            cfg.get('class_weights'),
+            alpha=cfg.get('tversky_alpha', 0.3),
+            beta=cfg.get('tversky_beta', 0.7),
+            gamma=cfg.get('focal_gamma', 0.75)).to(device)
+    else:
+        criterion = DiceCELoss2d(cfg.get('class_weights')).to(device)
     scaler = torch.amp.GradScaler('cuda', enabled=(device == 'cuda'))
     start_epoch, best_dice, bad_epochs = 0, -1.0, 0
     last_path = os.path.join(exp_dir, 'last.pt')
